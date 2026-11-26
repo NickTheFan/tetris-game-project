@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ТЕТРИС — Профиль</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.2/sql-wasm.js"></script>
+<script>
+(function () {
+  try {
+    var s = JSON.parse(localStorage.getItem('tetris_settings') || '{}');
+    document.documentElement.setAttribute('data-theme', s.theme || 'ascii-color');
+  } catch (e) { document.documentElement.setAttribute('data-theme', 'ascii-color'); }
+})();
+</script>
+</head>
+<body>
+<div class="top-bar">
+  <a href="menu.html" class="auth-btn">← В МЕНЮ</a>
+</div>
+
+<div class="page">
+  <div class="panel" id="panel">
+    <h1 class="page-title main-title">ПРОФИЛЬ</h1>
+    <div class="empty">ЗАГРУЗКА...</div>
+  </div>
+</div>
+
+<script src="db.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  const panel = document.getElementById('panel');
+  const diffNames = { easy: 'ЛЕГКО', normal: 'НОРМАЛЬНО', hard: 'СЛОЖНО', insane: 'ХАРДКОР' };
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  (async function () {
+    try { await TetrisDB.init(); }
+    catch (e) {
+      panel.innerHTML = '<h1 class="page-title">ОШИБКА</h1>' +
+        '<div class="empty">' + escapeHtml(e.message) + '</div>';
+      return;
+    }
+
+    const user = TetrisDB.getCurrentUser();
+    if (!user) {
+      window.location.href = 'auth.html';
+      return;
+    }
+
+    const stats = TetrisDB.getUserStats(user.id);
+    const best  = TetrisDB.getBestByDifficulty(user.id);
+    const games = TetrisDB.getUserGames(user.id, 50);
+
+    let html =
+      '<h1 class="page-title main-title">ПРОФИЛЬ</h1>' +
+      '<div class="profile-head">' +
+        '<div class="avatar-lg"></div>' +
+        '<div style="flex:1;min-width:0;">' +
+          '<div class="pname">' + escapeHtml(user.name) + '</div>' +
+          '<div class="pemail">' + escapeHtml(user.email) + '</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="stats-grid">' +
+        '<div class="stat-card"><div class="sv">' + stats.bestScore + '</div><div class="sl">РЕКОРД</div></div>' +
+        '<div class="stat-card"><div class="sv">' + stats.totalGames + '</div><div class="sl">ИГР</div></div>' +
+        '<div class="stat-card"><div class="sv">' + stats.totalLines + '</div><div class="sl">ЛИНИЙ</div></div>' +
+        '<div class="stat-card"><div class="sv">' + stats.avgScore + '</div><div class="sl">СРЕДНИЙ СЧЁТ</div></div>' +
+      '</div>';
+
+    // лучшие по сложности
+    const diffs = ['easy', 'normal', 'hard', 'insane'];
+    const hasAnyBest = diffs.some(function (d) { return best[d] != null; });
+    html += '<div class="section-title">ЛУЧШИЙ РЕЗУЛЬТАТ ПО СЛОЖНОСТИ</div>';
+    if (hasAnyBest) {
+      html += '<div class="best-diff">';
+      diffs.forEach(function (d) {
+        if (best[d] == null) return;
+        html += '<div class="row"><span class="dn">' + (diffNames[d] || d) +
+                '</span><span class="ds">' + best[d] + '</span></div>';
+      });
+      html += '</div>';
+    } else {
+      html += '<div class="empty">СЫГРАЙТЕ ХОТЯ БЫ ОДНУ ИГРУ</div>';
+    }
+
+    // история
+    html += '<div class="section-title">МОИ ИГРЫ</div>';
+    if (games.length === 0) {
+      html += '<div class="empty">ПОКА ПУСТО</div>';
+    } else {
+      html += '<div class="my-games-list">';
+      games.forEach(function (g) {
+        const date = new Date(g.played_at).toLocaleDateString('ru-RU', {
+          day: '2-digit', month: '2-digit'
+        });
+        html += '<div class="my-game-row">' +
+          '<span class="mg-score">' + g.score + '</span>' +
+          '<span class="mg-diff" style="color:' +
+            ({ easy:'#00e676', normal:'#00e5ff', hard:'#ff9100', insane:'#ff1744' }[g.difficulty] || '#fff') +
+            '">' + (diffNames[g.difficulty] || g.difficulty) + '</span>' +
+          '<span class="mg-date">' + date + '</span>' +
+          '<span class="mg-date">Ур.' + g.level + '</span>' +
+        '</div>';
+      });
+      html += '</div>';
+    }
+
+    html +=
+      '<div class="profile-actions">' +
+        '<button id="logoutBtn" class="btn-secondary">ВЫЙТИ ИЗ АККАУНТА</button>' +
+        '<button id="deleteBtn" class="btn-danger">УДАЛИТЬ АККАУНТ</button>' +
+      '</div>';
+
+    panel.innerHTML = html;
+
+    document.getElementById('logoutBtn').addEventListener('click', function () {
+      TetrisDB.setCurrentUser(null);
+      window.location.href = 'menu.html';
+    });
+
+    document.getElementById('deleteBtn').addEventListener('click', async function () {
+      if (!confirm('Удалить аккаунт? Все ваши игры будут удалены безвозвратно.')) return;
+      if (!confirm('ЭТО ТОЧНО? Отменить будет невозможно.')) return;
+      try {
+        await TetrisDB.deleteUser(user.id);
+        window.location.href = 'menu.html';
+      } catch (e) {
+        alert('Не удалось удалить: ' + e.message);
+      }
+    });
+  })();
+})();
+</script>
+</body>
+</html>

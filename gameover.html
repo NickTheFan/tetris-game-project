@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ТЕТРИС — Игра окончена</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.2/sql-wasm.js"></script>
+<script>
+(function () {
+  try {
+    var s = JSON.parse(localStorage.getItem('tetris_settings') || '{}');
+    document.documentElement.setAttribute('data-theme', s.theme || 'ascii-color');
+  } catch (e) { document.documentElement.setAttribute('data-theme', 'ascii-color'); }
+})();
+</script>
+</head>
+<body>
+<div class="page">
+  <div class="panel" id="panel">
+    <div class="empty">ЗАГРУЗКА...</div>
+  </div>
+</div>
+
+<script src="db.js"></script>
+<script src="preview.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  const panel = document.getElementById('panel');
+  const diffNames = { easy: 'ЛЕГКО', normal: 'НОРМАЛЬНО', hard: 'СЛОЖНО', insane: 'ХАРДКОР' };
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  (async function () {
+    const raw = sessionStorage.getItem('lastGame');
+    if (!raw) {
+      panel.innerHTML =
+        '<h1 class="page-title">НЕТ ДАННЫХ</h1>' +
+        '<div class="empty" style="margin-bottom:16px">Игра не была запущена</div>' +
+        '<a href="menu.html" class="btn-primary" style="text-align:center;padding:14px;display:block;text-decoration:none">В МЕНЮ</a>';
+      return;
+    }
+
+    let lastGame;
+    try { lastGame = JSON.parse(raw); }
+    catch (e) { window.location.href = 'menu.html'; return; }
+
+    try { await TetrisDB.init(); }
+    catch (e) {
+      panel.innerHTML = '<h1 class="page-title gameover-title">ОШИБКА</h1>' +
+        '<div class="empty">' + escapeHtml(e.message) + '</div>';
+      return;
+    }
+
+    const user = TetrisDB.getCurrentUser();
+    const isNewRecord = lastGame.score > TetrisDB.getGlobalBest();
+
+    /* ---------- Тема ---------- */
+    const DEFAULT_SETTINGS = { difficulty: 'normal', theme: 'ascii-color' };
+    let settings;
+    try {
+      settings = Object.assign({}, DEFAULT_SETTINGS,
+        JSON.parse(localStorage.getItem('tetris_settings') || '{}'));
+    } catch (e) { settings = Object.assign({}, DEFAULT_SETTINGS); }
+
+    /* ---------- HTML ---------- */
+    panel.innerHTML =
+      '<h1 class="page-title gameover-title">ИГРА ОКОНЧЕНА</h1>' +
+      '<div class="gameover-info">' +
+        '<div class="label">ВАШ СЧЁТ</div>' +
+        '<div class="value big" id="finalScore">' + lastGame.score + '</div>' +
+        '<div class="label">СЛОЖНОСТЬ</div>' +
+        '<div class="value small">' + (diffNames[lastGame.difficulty] || lastGame.difficulty) + '</div>' +
+        '<div class="label">ЛИНИЙ: ' + (lastGame.lines || 0) + ' · УРОВЕНЬ: ' + (lastGame.level || 1) + '</div>' +
+        (isNewRecord ? '<div class="new-record">★ НОВЫЙ РЕКОРД ★</div>' : '') +
+      '</div>' +
+
+      '<div class="settings" style="margin-bottom:20px;">' +
+        '<div class="setting-row">' +
+          '<span class="label">ОФОРМЛЕНИЕ</span>' +
+          '<select id="themeSelect">' +
+            '<option value="ascii-color">ASCII ЦВЕТ</option>' +
+            '<option value="ascii-bw">ASCII Ч/Б</option>' +
+            '<option value="block-color">ЦВЕТНЫЕ БЛОКИ</option>' +
+            '<option value="block-neon">НЕОН</option>' +
+            '<option value="rainbow">РАДУГА</option>' +
+          '</select>' +
+          '<div class="preview-wrap"><canvas id="themePreview"></canvas></div>' +
+        '</div>' +
+      '</div>' +
+
+      (user
+        ? '<div class="label">ИГРА БУДЕТ СОХРАНЕНА В ПРОФИЛЬ</div>' +
+          '<div class="value small" style="color:#00e5ff;margin-top:4px;margin-bottom:14px;">' +
+            escapeHtml(user.name) + ' · ' + escapeHtml(user.email) + '</div>'
+        : '<div class="label">ВВЕДИТЕ ИМЯ (гость)</div>'
+      ) +
+
+      '<input type="text" id="nameInput" maxlength="30" placeholder="ИГРОК"' +
+        (user ? ' value="' + escapeHtml(user.name) + '"' : '') + ' autocomplete="off">' +
+
+      '<div class="buttons">' +
+        '<button id="saveBtn" class="btn-primary">СОХРАНИТЬ</button>' +
+        '<button id="skipBtn" class="btn-secondary">ПРОПУСТИТЬ</button>' +
+      '</div>';
+
+    /* ---------- Тема + превью ---------- */
+    const themeSelect = document.getElementById('themeSelect');
+    themeSelect.value = settings.theme;
+    const previewCanvas = document.getElementById('themePreview');
+    const previewCtrl = ThemePreview.attach(
+      previewCanvas, 240, 88,
+      function () { return themeSelect.value; },
+      'rainbow'
+    );
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () { previewCtrl.update(); });
+    }
+
+    themeSelect.addEventListener('change', async function () {
+      settings.theme = themeSelect.value;
+      try { localStorage.setItem('tetris_settings', JSON.stringify(settings)); } catch (e) {}
+      previewCtrl.update();
+      document.documentElement.setAttribute('data-theme', settings.theme);
+      if (user) {
+        try { await TetrisDB.saveUserSettings(user.id, settings.difficulty, settings.theme); }
+        catch (e) {}
+      }
+    });
+
+    /* ---------- Имя ---------- */
+    const nameInput = document.getElementById('nameInput');
+    nameInput.addEventListener('input', function () {
+      const v = nameInput.value.toUpperCase();
+      if (v !== nameInput.value) {
+        const pos = nameInput.selectionStart;
+        nameInput.value = v;
+        nameInput.setSelectionRange(pos, pos);
+      }
+    });
+    if (!user) nameInput.focus();
+
+    /* ---------- Сохранение ---------- */
+    document.getElementById('saveBtn').addEventListener('click', async function () {
+      const name = TetrisDB.normalizeName(nameInput.value) || 'ИГРОК';
+      try {
+        await TetrisDB.addGame(
+          user ? user.id : null,
+          name,
+          lastGame.score,
+          lastGame.difficulty,
+          lastGame.lines || 0,
+          lastGame.level || 1
+        );
+        sessionStorage.removeItem('lastGame');
+        window.location.href = 'menu.html';
+      } catch (e) {
+        alert('Не удалось сохранить: ' + e.message);
+      }
+    });
+
+    document.getElementById('skipBtn').addEventListener('click', function () {
+      if (!confirm('Не сохранять результат?')) return;
+      sessionStorage.removeItem('lastGame');
+      window.location.href = 'menu.html';
+    });
+
+    nameInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') document.getElementById('saveBtn').click();
+    });
+  })();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ТЕТРИС — Игра</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<script>
+(function () {
+  try {
+    var s = JSON.parse(localStorage.getItem('tetris_settings') || '{}');
+    document.documentElement.setAttribute('data-theme', s.theme || 'ascii-color');
+  } catch (e) {
+    document.documentElement.setAttribute('data-theme', 'ascii-color');
+  }
+})();
+</script>
+</head>
+<body>
+<div id="app">
+  <canvas id="board"></canvas>
+  <div id="side">
+    <div class="title">ТЕТРИС</div>
+
+    <div class="label">СЧЁТ</div>
+    <div class="value" id="score">0</div>
+
+    <div class="label">РЕКОРД</div>
+    <div class="value" id="record">0</div>
+
+    <div class="label">УРОВЕНЬ</div>
+    <div class="value" id="level">1</div>
+
+    <div class="label">ЛИНИЙ</div>
+    <div class="value" id="lines">0</div>
+
+    <div class="sep"></div>
+
+    <div class="label">СЛОЖНОСТЬ</div>
+    <div class="value small" id="diffLabel">—</div>
+
+    <div class="label" style="margin-top:16px">ДАЛЬШЕ</div>
+    <canvas id="next"></canvas>
+
+    <div class="hint">
+      <b>← →</b> ДВИЖЕНИЕ<br>
+      <b>↑</b> ПОВОРОТ<br>
+      <b>↓</b> УСКОРИТЬ<br>
+      <b>ПРОБЕЛ</b> СБРОС<br>
+      <b>P</b> ПАУЗА
+    </div>
+
+    <button id="menuBtn" class="menu-btn">В МЕНЮ</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ---------- Поле ---------- */
+  const COLS = 14, ROWS = 22;
+  const CELL_W = 30, CELL_H = 20;
+  const W = COLS * CELL_W, H = ROWS * CELL_H;
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+  const boardCanvas = document.getElementById('board');
+  const bctx = boardCanvas.getContext('2d');
+  const nextCanvas = document.getElementById('next');
+  const nctx = nextCanvas.getContext('2d');
+
+  const N_COLS = 5, N_ROWS = 5;
+  const N_CELL_W = 22, N_CELL_H = 16;
+  const NW = N_COLS * N_CELL_W, NH = N_ROWS * N_CELL_H;
+
+  function setupCanvas(canvas, ctx, w, h) {
+    canvas.width  = Math.round(w * DPR);
+    canvas.height = Math.round(h * DPR);
+    canvas.style.width  = w + 'px';
+    canvas.style.height = h + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  setupCanvas(boardCanvas, bctx, W, H);
+  setupCanvas(nextCanvas, nctx, NW, NH);
+
+  /* ---------- Шрифты ---------- */
+  const RETRO_FONT = '"Press Start 2P", "Courier New", monospace';
+  const MODERN_FONT = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  const GLYPH = '[]';
+
+  function fitFont(ctx, cellW, cellH) {
+    ctx.save();
+    ctx.font = '100px ' + RETRO_FONT;
+    const w = ctx.measureText(GLYPH).width || 200;
+    ctx.restore();
+    const byWidth  = cellW * 0.94 * 100 / w;
+    const byHeight = cellH * 0.80;
+    return Math.max(6, Math.floor(Math.min(byWidth, byHeight))) + 'px ' + RETRO_FONT;
+  }
+  let FONT  = fitFont(bctx, CELL_W, CELL_H);
+  let NFONT = fitFont(nctx, N_CELL_W, N_CELL_H);
+
+  /* ---------- Фигуры ---------- */
+  const SHAPES = {
+    I:  [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+    O:  [[1,1],[1,1]],
+    T:  [[0,1,0],[1,1,1],[0,0,0]],
+    S:  [[0,1,1],[1,1,0],[0,0,0]],
+    Z:  [[1,1,0],[0,1,1],[0,0,0]],
+    J:  [[1,0,0],[1,1,1],[0,0,0]],
+    L:  [[0,0,1],[1,1,1],[0,0,0]],
+    I5: [[0,0,0,0,0],[0,0,0,0,0],[1,1,1,1,1],[0,0,0,0,0],[0,0,0,0,0]],
+    P:  [[0,1,1],[0,1,1],[0,1,0]],
+    U:  [[1,0,1],[1,1,1],[0,0,0]],
+    X:  [[0,1,0],[1,1,1],[0,1,0]],
+    Y:  [[0,1,0,0],[0,1,1,0],[0,1,0,0],[0,1,0,0]],
+    T5: [[1,1,1],[0,1,0],[0,1,0]],
+    L5: [[1,0,0,0],[1,0,0,0],[1,0,0,0],[1,1,0,0]]
+  };
+
+  const COLORS = {
+    I: '#00e5ff', O: '#ffe600', T: '#d500f9', S: '#00e676',
+    Z: '#ff1744', J: '#2979ff', L: '#ff9100',
+    I5: '#00ffd0', P: '#ff80ab', U: '#c6ff00', X: '#b388ff',
+    Y: '#ffd54f', T5: '#64ffda', L5: '#ff6e40'
+  };
+
+  const TETRO = ['I', 'O', 'T', 'S', 'Z', 'J', 'L'];
+  const PENTO = ['I5', 'P', 'U', 'X', 'Y', 'T5', 'L5'];
+  const BAG = [];
+  TETRO.forEach(n => { BAG.push(n); BAG.push(n); });
+  PENTO.forEach(n => { BAG.push(n); });
+
+  /* ---------- Настройки ---------- */
+  const DEFAULT_SETTINGS = { difficulty: 'normal', theme: 'ascii-color' };
+  let settings;
+  try {
+    settings = Object.assign({}, DEFAULT_SETTINGS,
+      JSON.parse(localStorage.getItem('tetris_settings') || '{}'));
+  } catch (e) { settings = Object.assign({}, DEFAULT_SETTINGS); }
+
+  const difficulty = settings.difficulty;
+  const theme      = settings.theme;
+  const isAscii    = (theme === 'ascii-color' || theme === 'ascii-bw');
+
+  const DIFFICULTY = { easy: 800, normal: 480, hard: 300, insane: 150 };
+  const SCORES     = [0, 100, 300, 500, 800, 1200];
+  const diffNames  = { easy: 'ЛЕГКО', normal: 'НОРМАЛЬНО', hard: 'СЛОЖНО', insane: 'ХАРДКОР' };
+
+  const CANVAS_BG = isAscii ? '#000'
+                   : theme === 'block-neon' ? '#04050a'
+                   : theme === 'rainbow'    ? '#0a0014'
+                   : '#0a0e1a';
+  const GRID_COLOR = isAscii ? '#2e2e2e' : 'rgba(255,255,255,0.07)';
+  const UI_FONT = isAscii ? RETRO_FONT : MODERN_FONT;
+
+  /* ---------- Состояние ---------- */
+  let board, cur = null, next = null;
+  let score = 0, lines = 0, level = 1;
+  let record = 0;
+  let gameOver = false, paused = false, redirecting = false;
+  let dropCounter = 0, lastTime = 0;
+
+  try {
+    const games = JSON.parse(localStorage.getItem('tetris_games') || '[]');
+    record = games.reduce((m, g) => Math.max(m, g.score), 0);
+  } catch (e) { record = 0; }
+
+  const scoreEl  = document.getElementById('score');
+  const recordEl = document.getElementById('record');
+  const levelEl  = document.getElementById('level');
+  const linesEl  = document.getElementById('lines');
+  document.getElementById('diffLabel').textContent = diffNames[difficulty] || difficulty;
+
+  /* ---------- Рисование блока ---------- */
+  function drawBlock(ctx, x, y, w, h, color) {
+    const cx = x + w / 2, cy = y + h / 2;
+
+    if (isAscii) {
+      ctx.fillStyle = (theme === 'ascii-bw') ? '#ffffff' : color;
+      ctx.fillText(GLYPH, cx, cy);
+      return;
+    }
+
+    const pad = 2;
+    const rx = x + pad, ry = y + pad;
+    const rw = w - pad * 2, rh = h - pad * 2;
+
+    if (theme === 'block-color') {
+      ctx.fillStyle = color;
+      ctx.fillRect(rx, ry, rw, rh);
+    } else if (theme === 'block-neon') {
+      ctx.save();
+      ctx.shadowColor = color;
+      ctx.shadowBlur  = 12;
+      ctx.fillStyle   = color;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.restore();
+    } else if (theme === 'rainbow') {
+      const hue = (Date.now() / 40 + (x + y) * 3) % 360;
+      const grd = ctx.createLinearGradient(rx, ry, rx + rw, ry + rh);
+      grd.addColorStop(0, 'hsl(' + hue + ', 100%, 55%)');
+      grd.addColorStop(1, 'hsl(' + ((hue + 60) % 360) + ', 100%, 55%)');
+      ctx.fillStyle = grd;
+      ctx.fillRect(rx, ry, rw, rh);
+    }
+  }
+
+  /* ---------- Логика ---------- */
+  function makeBoard() {
+    const b = [];
+    for (let r = 0; r < ROWS; r++) b.push(new Array(COLS).fill(null));
+    return b;
+  }
+
+  function randomPiece() {
+    const name   = BAG[Math.floor(Math.random() * BAG.length)];
+    const matrix = SHAPES[name].map(r => r.slice());
+    return {
+      name:   name,
+      color:  COLORS[name],
+      matrix: matrix,
+      x:      Math.floor((COLS - matrix[0].length) / 2),
+      y:      0
+    };
+  }
+
+  function collide(matrix, px, py) {
+    for (let r = 0; r < matrix.length; r++) {
+      for (let c = 0; c < matrix[r].length; c++) {
+        if (!matrix[r][c]) continue;
+        const x = px + c, y = py + r;
+        if (x < 0 || x >= COLS || y >= ROWS) return true;
+        if (y >= 0 && board[y][x]) return true;
+      }
+    }
+    return false;
+  }
+
+  function rotateMatrix(m) {
+    const n = m.length, out = [];
+    for (let r = 0; r < n; r++) {
+      const row = [];
+      for (let c = 0; c < n; c++) row.push(m[n - 1 - c][r]);
+      out.push(row);
+    }
+    return out;
+  }
+
+  function rotate() {
+    if (!cur) return;
+    const rotated = rotateMatrix(cur.matrix);
+    const kicks = [0, -1, 1, -2, 2];
+    for (let i = 0; i < kicks.length; i++) {
+      if (!collide(rotated, cur.x + kicks[i], cur.y)) {
+        cur.matrix = rotated; cur.x += kicks[i]; return;
+      }
+    }
+    for (let i = 0; i < kicks.length; i++) {
+      if (!collide(rotated, cur.x + kicks[i], cur.y - 1)) {
+        cur.matrix = rotated; cur.x += kicks[i]; cur.y -= 1; return;
+      }
+    }
+  }
+
+  function move(dx) {
+    if (!cur) return;
+    if (!collide(cur.matrix, cur.x + dx, cur.y)) cur.x += dx;
+  }
+
+  function drop() {
+    if (!cur) return false;
+    if (!collide(cur.matrix, cur.x, cur.y + 1)) {
+      cur.y += 1; return true;
+    }
+    lock(); return false;
+  }
+
+  function hardDrop() {
+    if (!cur) return;
+    while (!collide(cur.matrix, cur.x, cur.y + 1)) cur.y += 1;
+    lock();
+  }
+
+  function merge() {
+    if (!cur) return;
+    for (let r = 0; r < cur.matrix.length; r++) {
+      for (let c = 0; c < cur.matrix[r].length; c++) {
+        if (!cur.matrix[r][c]) continue;
+        const y = cur.y + r, x = cur.x + c;
+        if (y >= 0 && y < ROWS && x >= 0 && x < COLS) board[y][x] = cur.color;
+      }
+    }
+  }
+
+  function clearLines() {
+    let cleared = 0;
+    for (let r = ROWS - 1; r >= 0; r--) {
+      let full = true;
+      for (let c = 0; c < COLS; c++) if (!board[r][c]) { full = false; break; }
+      if (full) {
+        board.splice(r, 1);
+        board.unshift(new Array(COLS).fill(null));
+        cleared++; r++;
+      }
+    }
+    return cleared;
+  }
+
+  function lock() {
+    merge();
+    const n = clearLines();
+    if (n > 0) {
+      score += (SCORES[n] || 1200) * level;
+      lines += n;
+      level = Math.floor(lines / 10) + 1;
+    }
+    updateUI();
+    spawn();
+  }
+
+  function spawn() {
+    cur  = next;
+    next = randomPiece();
+    if (cur && collide(cur.matrix, cur.x, cur.y)) {
+      cur = null;
+      triggerGameOver();
+    }
+    drawNext();
+  }
+
+  function triggerGameOver() {
+    gameOver = true;
+    updateUI();
+    if (redirecting) return;
+    redirecting = true;
+    setTimeout(function () {
+      try {
+        sessionStorage.setItem('lastGame', JSON.stringify({
+          score: score,
+          difficulty: difficulty,
+          lines: lines,        // ← добавлено
+          level: level         // ← добавлено
+        }));
+      } catch (e) {}
+      window.location.href = 'gameover.html';
+    }, 1800);
+  }
+
+  function dropInterval() {
+    const base = DIFFICULTY[difficulty] || 480;
+    return Math.max(70, base * Math.pow(0.85, level - 1));
+  }
+
+  function updateUI() {
+    if (score > record) record = score;
+    scoreEl.textContent  = score;
+    recordEl.textContent = record;
+    levelEl.textContent  = level;
+    linesEl.textContent  = lines;
+  }
+
+  /* ---------- Превью ---------- */
+  function drawNext() {
+    nctx.fillStyle = CANVAS_BG;
+    nctx.fillRect(0, 0, NW, NH);
+
+    nctx.fillStyle = GRID_COLOR;
+    for (let r = 0; r < N_ROWS; r++) {
+      for (let c = 0; c < N_COLS; c++) {
+        nctx.fillRect((c + 0.5) * N_CELL_W - 1, (r + 0.5) * N_CELL_H - 1, 2, 2);
+      }
+    }
+
+    if (isAscii) {
+      nctx.font = NFONT;
+      nctx.textAlign = 'center';
+      nctx.textBaseline = 'middle';
+    }
+
+    if (!next) return;
+    const m = next.matrix;
+    const h = m.length, w = m[0].length;
+    const offX = (N_COLS - w) / 2, offY = (N_ROWS - h) / 2;
+
+    for (let r = 0; r < h; r++) {
+      for (let c = 0; c < w; c++) {
+        if (!m[r][c]) continue;
+        drawBlock(nctx,
+          (offX + c) * N_CELL_W, (offY + r) * N_CELL_H,
+          N_CELL_W, N_CELL_H, next.color);
+      }
+    }
+  }
+
+  /* ---------- Поле ---------- */
+  function render() {
+    bctx.fillStyle = CANVAS_BG;
+    bctx.fillRect(0, 0, W, H);
+
+    bctx.fillStyle = GRID_COLOR;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        bctx.fillRect((c + 0.5) * CELL_W - 1, (r + 0.5) * CELL_H - 1, 2, 2);
+      }
+    }
+
+    if (isAscii) {
+      bctx.font = FONT;
+      bctx.textAlign = 'center';
+      bctx.textBaseline = 'middle';
+    }
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (board[r][c]) {
+          drawBlock(bctx, c * CELL_W, r * CELL_H, CELL_W, CELL_H, board[r][c]);
+        }
+      }
+    }
+
+    if (cur && !gameOver) {
+      const m = cur.matrix;
+      for (let r = 0; r < m.length; r++) {
+        for (let c = 0; c < m[r].length; c++) {
+          if (!m[r][c]) continue;
+          const y = cur.y + r, x = cur.x + c;
+          if (y >= 0) drawBlock(bctx, x * CELL_W, y * CELL_H, CELL_W, CELL_H, cur.color);
+        }
+      }
+    }
+
+    bctx.textAlign = 'center';
+    bctx.textBaseline = 'middle';
+
+    if (gameOver) {
+      bctx.fillStyle = 'rgba(0,0,0,0.85)';
+      bctx.fillRect(0, 0, W, H);
+      bctx.fillStyle = '#ff1744';
+      bctx.font = '16px ' + UI_FONT;
+      bctx.fillText('ИГРА ОКОНЧЕНА', W / 2, H / 2 - 20);
+      bctx.fillStyle = '#00e5ff';
+      bctx.font = '11px ' + UI_FONT;
+      bctx.fillText('СЧЁТ: ' + score, W / 2, H / 2 + 14);
+    } else if (paused) {
+      bctx.fillStyle = 'rgba(0,0,0,0.85)';
+      bctx.fillRect(0, 0, W, H);
+      bctx.fillStyle = '#ff9100';
+      bctx.font = '16px ' + UI_FONT;
+      bctx.fillText('ПАУЗА', W / 2, H / 2 - 14);
+      bctx.fillStyle = '#00e676';
+      bctx.font = '10px ' + UI_FONT;
+      bctx.fillText('P — ПРОДОЛЖИТЬ', W / 2, H / 2 + 22);
+    }
+  }
+
+  /* ---------- Цикл ---------- */
+  function loop(t) {
+    if (!lastTime) lastTime = t;
+    const dt = t - lastTime;
+    lastTime = t;
+
+    if (!paused && !gameOver && cur) {
+      dropCounter += dt;
+      if (dropCounter >= dropInterval()) {
+        dropCounter = 0;
+        drop();
+      }
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  function newGame() {
+    board = makeBoard();
+    score = 0; lines = 0; level = 1;
+    gameOver = false; paused = false; redirecting = false;
+    dropCounter = 0; lastTime = 0;
+    cur = null;
+    next = randomPiece();
+    spawn();
+    updateUI();
+    drawNext();
+  }
+
+  /* ---------- Управление ---------- */
+  document.addEventListener('keydown', function (e) {
+    const k = e.key;
+    if (['ArrowLeft','ArrowRight','ArrowDown','ArrowUp',' ','Spacebar'].indexOf(k) !== -1) {
+      e.preventDefault();
+    }
+    if (gameOver) return;
+
+    if (k === 'p' || k === 'P' || k === 'Escape') {
+      paused = !paused; lastTime = 0; return;
+    }
+    if (paused || !cur) return;
+
+    switch (k) {
+      case 'ArrowLeft':  move(-1); break;
+      case 'ArrowRight': move(1);  break;
+      case 'ArrowDown':  if (drop()) dropCounter = 0; break;
+      case 'ArrowUp':    rotate(); break;
+      case ' ':
+      case 'Spacebar':   hardDrop(); dropCounter = 0; break;
+    }
+  });
+
+  document.getElementById('menuBtn').addEventListener('click', function () {
+    if (confirm('Выйти в меню? Прогресс будет потерян.')) {
+      window.location.href = 'menu.html';
+    }
+  });
+
+  /* ---------- Старт ---------- */
+  newGame();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

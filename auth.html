@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ТЕТРИС — Вход</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.2/sql-wasm.js"></script>
+<script>
+(function () {
+  try {
+    var s = JSON.parse(localStorage.getItem('tetris_settings') || '{}');
+    document.documentElement.setAttribute('data-theme', s.theme || 'ascii-color');
+  } catch (e) { document.documentElement.setAttribute('data-theme', 'ascii-color'); }
+})();
+</script>
+</head>
+<body>
+<div class="top-bar">
+  <a href="menu.html" class="auth-btn">← В МЕНЮ</a>
+</div>
+
+<div class="page">
+  <div class="panel">
+    <h1 class="page-title main-title">АККАУНТ</h1>
+
+    <div class="auth-tabs">
+      <button class="auth-tab active" data-mode="login">ВХОД</button>
+      <button class="auth-tab" data-mode="register">РЕГИСТРАЦИЯ</button>
+    </div>
+
+    <form class="auth-form" id="authForm" novalidate>
+      <div class="auth-field" id="nameField" style="display:none;">
+        <span class="label">ИМЯ ИГРОКА (до 30 символов)</span>
+        <input type="text" id="nameInput" maxlength="30" placeholder="ВАШЕ ИМЯ" autocomplete="nickname">
+      </div>
+      <div class="auth-field">
+        <span class="label">EMAIL</span>
+        <input type="email" id="emailInput" placeholder="you@example.com" autocomplete="email">
+      </div>
+      <div class="auth-field">
+        <span class="label">ПАРОЛЬ (минимум 6 символов)</span>
+        <input type="password" id="passwordInput" placeholder="••••••" autocomplete="current-password">
+      </div>
+      <div class="auth-error" id="authError"></div>
+      <button type="submit" class="btn-primary" id="submitBtn">ВОЙТИ</button>
+    </form>
+  </div>
+</div>
+
+<script src="db.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  const tabs = document.querySelectorAll('.auth-tab');
+  const nameField  = document.getElementById('nameField');
+  const nameInput  = document.getElementById('nameInput');
+  const emailInput = document.getElementById('emailInput');
+  const pwdInput   = document.getElementById('passwordInput');
+  const errorBox   = document.getElementById('authError');
+  const form       = document.getElementById('authForm');
+  const submitBtn  = document.getElementById('submitBtn');
+
+  let mode = 'login';
+
+  function setMode(newMode) {
+    mode = newMode;
+    tabs.forEach(function (t) {
+      t.classList.toggle('active', t.dataset.mode === mode);
+    });
+    nameField.style.display = (mode === 'register') ? '' : 'none';
+    submitBtn.textContent = (mode === 'register') ? 'ЗАРЕГИСТРИРОВАТЬСЯ' : 'ВОЙТИ';
+    pwdInput.autocomplete = (mode === 'register') ? 'new-password' : 'current-password';
+    errorBox.textContent = '';
+  }
+
+  tabs.forEach(function (t) {
+    t.addEventListener('click', function () { setMode(t.dataset.mode); });
+  });
+
+  // открыть регистрацию по ?mode=register
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('mode') === 'register') setMode('register');
+
+  /* ---------- Submit ---------- */
+  form.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    errorBox.textContent = '';
+    submitBtn.disabled = true;
+
+    try {
+      await TetrisDB.init();
+    } catch (err) {
+      errorBox.textContent = 'БАЗА НЕДОСТУПНА: ' + err.message;
+      submitBtn.disabled = false;
+      return;
+    }
+
+    const email    = emailInput.value.trim();
+    const password = pwdInput.value;
+
+    try {
+      let user;
+      if (mode === 'register') {
+        const name = nameInput.value.trim();
+        user = await TetrisDB.register(email, name, password);
+      } else {
+        user = await TetrisDB.login(email, password);
+      }
+
+      TetrisDB.setCurrentUser(user);
+
+      // подтянуть настройки пользователя в localStorage
+      const s = TetrisDB.getUserSettings(user.id);
+      if (s) {
+        try {
+          localStorage.setItem('tetris_settings', JSON.stringify({
+            difficulty: s.difficulty, theme: s.theme
+          }));
+        } catch (e) {}
+      } else {
+        // если у пользователя ещё нет настроек — сохранить текущие
+        try {
+          const local = JSON.parse(localStorage.getItem('tetris_settings') || '{}');
+          await TetrisDB.saveUserSettings(
+            user.id,
+            local.difficulty || 'normal',
+            local.theme || 'ascii-color'
+          );
+        } catch (e) {}
+      }
+
+      window.location.href = 'menu.html';
+    } catch (err) {
+      errorBox.textContent = err.message || 'Ошибка';
+      submitBtn.disabled = false;
+    }
+  });
+
+  // авто-uppercase для имени
+  nameInput.addEventListener('input', function () {
+    const v = nameInput.value.toUpperCase();
+    if (v !== nameInput.value) {
+      const pos = nameInput.selectionStart;
+      nameInput.value = v;
+      nameInput.setSelectionRange(pos, pos);
+    }
+  });
+
+  emailInput.focus();
+})();
+</script>
+</body>
+</html>
